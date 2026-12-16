@@ -43,8 +43,11 @@ io.on('connection', function (socket) {
 
     // Connect request from client
     socket.on('connectToServer', function (obj) {
+        if (socketObjForSocket(socket)) {
+            return;
+        }
         // username validation
-        if (!validateNAME(obj.name)) {
+        if (!obj || !validateNAME(obj.name)) {
             sendError("Username is Invalid. Try again. No spaces and special characters Allowed.")
             return;
         }
@@ -71,9 +74,18 @@ io.on('connection', function (socket) {
         let p2;
         let p1Socket;
         let p2Socket;
+        const requester = socketObjForSocket(socket);
+        if (!requester || !data || !data.opponent || requester.clientID === data.opponent.id) {
+            return;
+        }
         // we need to move our two playing clients off from the available list to the playing list ie. clients array to players array
-        p1 = clientObjForID(data.client.id, true);
-        p2 = clientObjForID(data.opponent.id, true);
+        p1 = clientObjForID(requester.clientID);
+        p2 = clientObjForID(data.opponent.id);
+        if (!p1 || !p2) {
+            return;
+        }
+        clientObjForID(p1.id, true);
+        clientObjForID(p2.id, true);
 
         players.push(p1);
         players.push(p2);
@@ -99,31 +111,36 @@ io.on('connection', function (socket) {
 
     // here is where we sync the game with our two connected players
     socket.on('sync', function (moveData) {
-        let session;
         // First we find the game session where our client is playing
-        session = sessionObjForID(moveData.id, true);
-
-        if(!session){
+        const session = moveData && sessionObjForID(moveData.id);
+        if (!session || (socket !== session.p1Socket && socket !== session.p2Socket)) {
             return;
         }
 
-        session.pos = moveData.pos;
-        if(moveData.gID == 0){
-            if (session.pos.ball.x < -0.1 || session.pos.ball.x > 1.1) {
-                if (session.pos.ball.x < -0.1) {
-                    session.p2score++;
-                }
-                else if (session.pos.ball.x > 1.1) {
-                    session.p1score++;
-                }
-                session.p1Socket.emit('reset');
+        const player = socket === session.p1Socket ? 0 : 1;
+        if (!validPosition(moveData.paddle)) {
+            return;
+        }
+        // Each player owns their paddle. Player one also moves the ball.
+        session.pos.paddles[player] = moveData.paddle;
+        let scored = false;
+        // Ignore ball updates still in transit from before the last point.
+        if (player === 0 && moveData.round === session.p1score + session.p2score && validPosition(moveData.ball)) {
+            const ball = moveData.ball;
+            scored = ball.x < -0.1 || ball.x > 1.1;
+            if (ball.x < -0.1) {
+                session.p2score++;
+            } else if (ball.x > 1.1) {
+                session.p1score++;
             }
+            session.pos.ball = scored ? { x: 0.5, y: 0.5 } : ball;
         }
         // we synchronize the grid data from the client
-        let syncData = { id: session.id, p1: session.p1, p2: session.p2, p1score: session.p1score, p2score: session.p2score, p1ID: session.p1ID, p2ID: session.p2ID, pos: session.pos };
-        session.p1Socket.emit('syncClient', { session: syncData });
-        session.p2Socket.emit('syncClient', { session: syncData });
-        sessions.push(session);
+        const syncData = { id: session.id, p1score: session.p1score, p2score: session.p2score, pos: session.pos };
+        for (const participant of [session.p1Socket, session.p2Socket]) {
+            const connection = scored ? participant : participant.volatile;
+            connection.emit('syncClient', { session: syncData });
+        }
     });
 
     // Logic to handle client disconnects
@@ -160,7 +177,9 @@ io.on('connection', function (socket) {
         // we do 2 things here if a player not in a game quit we just remove him and update the other clients with new databse
         // if an active player had quit then we just need to update the clients cause we did the processing above
         removedClient = clientObjForID(disconnectedSocket.clientID, true);
-        console.log("Client# " + removedClient.id + " with IP: " + removedClient.ip + " disconnected from server");
+        if (removedClient) {
+            console.log("Client# " + removedClient.id + " with IP: " + removedClient.ip + " disconnected from server");
+        }
         updateClients();
     });
 
@@ -266,8 +285,12 @@ function socketObjForSocket(socket, splice = false) {
 }
 
 
+function validPosition(pos) {
+    return pos && Number.isFinite(pos.x) && Number.isFinite(pos.y);
+}
+
 function validateNAME(str) {
-    if (str == undefined) {
+    if (typeof str !== 'string') {
         return false;
     }
     str = str.trim();

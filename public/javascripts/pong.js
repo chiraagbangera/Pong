@@ -29,6 +29,9 @@ var gameStarted = false;
 
 
 function STARTGAME() {
+	if (sessionID === undefined) {
+		return;
+	}
 	canvasHolder = document.getElementById("canvasHolder");
 	let w = canvasHolder.offsetWidth;
 	let h = canvasHolder.offsetHeight;
@@ -40,6 +43,8 @@ function STARTGAME() {
 	angleMode(DEGREES);
 	frameRate(60);
 	arena = new Arena(1);
+	ball = null;
+	paddles.length = 0;
 	paddles.push(new Paddle(paddles.length, arena, PADDLE_SPEED));
 	paddles.push(new Paddle(paddles.length, arena, PADDLE_SPEED));
 	rescale();
@@ -84,6 +89,9 @@ function handleInput() {
 }
 
 function touchMoved() {
+	if (!gameStarted) {
+		return;
+	}
 	if(mouseY < pmouseY){
 		paddles[ID].move(0, -1);
 	}else{
